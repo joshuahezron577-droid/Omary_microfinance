@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Banknote, CalendarDays, CheckCircle2, RefreshCw, XCircle, AlertCircle } from 'lucide-react';
+import {
+  Banknote, CalendarDays, CheckCircle2, RefreshCw,
+  AlertCircle, X, Hash,
+} from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
 const fmt = (v) =>
@@ -9,21 +12,33 @@ const fmt = (v) =>
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
+const METHODS = [
+  { value: 'cash',         label: 'Taslimu'      },
+  { value: 'mpesa',        label: 'M-Pesa'       },
+  { value: 'airtel_money', label: 'Airtel Money' },
+  { value: 'tigo_pesa',    label: 'Tigo Pesa'    },
+];
+
 export default function RevenuePage() {
-  const [entries, setEntries]             = useState([]);
-  const [loading, setLoading]             = useState(true);
-  const [confirmingId, setConfirmingId]   = useState(null);
-  const [error, setError]                 = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('cash');
-  const [view, setView]                   = useState('pending'); // pending | all
+  const [entries, setEntries]       = useState([]);
+  const [loading, setLoading]       = useState(true);
+  const [error, setError]           = useState('');
+  const [view, setView]             = useState('pending');
+
+  // Confirm modal state
+  const [modal, setModal]           = useState(null); // entry
+  const [days, setDays]             = useState('1');
+  const [method, setMethod]         = useState('cash');
+  const [smsRef, setSmsRef]         = useState('');
+  const [saving, setSaving]         = useState(false);
 
   const loadEntries = useCallback(async () => {
     setLoading(true);
     setError('');
     const supabase = createSupabaseBrowserClient();
-
-    // Auto-generate entries for today
     const today = todayStr();
+
+    // Auto-generate today's entries
     const { data: activeLoans } = await supabase
       .from('office_loans')
       .select('id, client_id, daily_installment, due_date')
@@ -48,7 +63,6 @@ export default function RevenuePage() {
       await supabase.from('daily_revenue').insert(toInsert);
     }
 
-    // Fetch ALL unconfirmed entries (past + today) + today's confirmed
     const { data, error: fetchError } = await supabase
       .from('daily_revenue')
       .select(`
@@ -67,40 +81,77 @@ export default function RevenuePage() {
 
   useEffect(() => { loadEntries(); }, [loadEntries]);
 
-  const confirmPayment = async (entry) => {
-    setConfirmingId(entry.id);
+  const openModal = (entry) => {
+    setModal(entry);
+    setDays('1');
+    setMethod('cash');
+    setSmsRef('');
     setError('');
+  };
+
+  const confirmPayment = async () => {
+    if (!modal) return;
+    const daysNum = Number(days);
+    if (!daysNum || daysNum < 1) { setError('Weka idadi ya siku sahihi.'); return; }
+
+    setSaving(true); setError('');
     const supabase = createSupabaseBrowserClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setError('Haujaingia.'); setConfirmingId(null); return; }
+    if (!user) { setError('Haujaingia.'); setSaving(false); return; }
 
-    const { error: repError } = await supabase.from('repayments').insert({
-      loan_id: entry.loan_id,
-      amount: entry.expected_amount,
-      payment_method: paymentMethod,
-      recorded_by: user.id,
-      paid_at: new Date(`${entry.revenue_date}T12:00:00`).toISOString(),
+    const daily  = Number(modal.office_loans?.daily_installment || 0);
+    const amount = daily * daysNum;
+
+    // Insert repayment — trigger itasasisha loan balance
+    const { error: repErr } = await supabase.from('repayments').insert({
+      loan_id:        modal.loan_id,
+      amount,
+      payment_method: method,
+      reference:      smsRef.trim() || null,
+      recorded_by:    user.id,
+      paid_at:        new Date(`${modal.revenue_date}T12:00:00`).toISOString(),
     });
 
-    if (repError) { setError(repError.message); setConfirmingId(null); return; }
+    if (repErr) { setError(repErr.message); setSaving(false); return; }
 
+    // Mark daily_revenue confirmed
     await supabase.from('daily_revenue').update({
-      paid_amount: entry.expected_amount,
-      is_confirmed: true,
-      confirmed_by: user.id,
-      confirmed_at: new Date().toISOString(),
-    }).eq('id', entry.id);
+      paid_amount:   amount,
+      is_confirmed:  true,
+      confirmed_by:  user.id,
+      confirmed_at:  new Date().toISOString(),
+    }).eq('id', modal.id);
 
-    setConfirmingId(null);
+    // If days > 1, mark past entries confirmed too
+    if (daysNum > 1) {
+      const { data: pastEntries } = await supabase
+        .from('daily_revenue')
+        .select('id')
+        .eq('loan_id', modal.loan_id)
+        .eq('is_confirmed', false)
+        .lt('revenue_date', modal.revenue_date)
+        .order('revenue_date', { ascending: false })
+        .limit(daysNum - 1);
+
+      if (pastEntries?.length) {
+        await supabase.from('daily_revenue').update({
+          paid_amount:  daily,
+          is_confirmed: true,
+          confirmed_by: user.id,
+          confirmed_at: new Date().toISOString(),
+        }).in('id', pastEntries.map((e) => e.id));
+      }
+    }
+
+    setSaving(false);
+    setModal(null);
     await loadEntries();
   };
 
-  const today = todayStr();
-
-  const pending    = entries.filter((e) => !e.is_confirmed);
-  const confirmed  = entries.filter((e) => e.is_confirmed);
-  const overdue    = pending.filter((e) => e.revenue_date < today);
-  const todayPending = pending.filter((e) => e.revenue_date === today);
+  const today     = todayStr();
+  const pending   = entries.filter((e) => !e.is_confirmed);
+  const confirmed = entries.filter((e) => e.is_confirmed);
+  const overdue   = pending.filter((e) => e.revenue_date < today);
 
   const totalExpected  = entries.filter((e) => e.revenue_date === today)
     .reduce((s, e) => s + Number(e.expected_amount || 0), 0);
@@ -110,11 +161,18 @@ export default function RevenuePage() {
   const displayEntries = view === 'pending' ? pending : entries;
 
   const stats = useMemo(() => ({
-    todayTotal:   entries.filter((e) => e.revenue_date === today).length,
+    todayTotal:     entries.filter((e) => e.revenue_date === today).length,
     confirmedToday: confirmed.filter((e) => e.revenue_date === today).length,
-    overdueCount: overdue.length,
-    collected:    totalCollected,
+    overdueCount:   overdue.length,
+    collected:      totalCollected,
   }), [entries, confirmed, overdue, today, totalCollected]);
+
+  // Calc preview amount in modal
+  const modalDaily   = Number(modal?.office_loans?.daily_installment || 0);
+  const modalAmount  = modalDaily * (Number(days) || 0);
+  const modalRemaining = modal
+    ? Math.max(0, Number(modal.office_loans?.total_repayable || 0) - Number(modal.office_loans?.amount_paid || 0))
+    : 0;
 
   return (
     <div className="space-y-6">
@@ -122,7 +180,7 @@ export default function RevenuePage() {
         <div>
           <h1 className="text-2xl font-bold">Mapato ya Kila Siku</h1>
           <p className="mt-1 text-sm text-neutral-400">
-            Thibitisha malipo — siku zilizopita zinaonekana hadi zithibitishwe.
+            Chagua mteja, weka siku na njia ya malipo, kisha thibitisha.
           </p>
         </div>
         <button onClick={loadEntries} disabled={loading}
@@ -131,17 +189,17 @@ export default function RevenuePage() {
         </button>
       </div>
 
-      {error && (
+      {error && !modal && (
         <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>
       )}
 
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { label: 'Wateja Leo',          value: stats.todayTotal,       icon: CalendarDays, tone: 'text-blue-400'    },
-          { label: 'Wamelipa Leo',         value: stats.confirmedToday,   icon: CheckCircle2, tone: 'text-emerald-400' },
-          { label: 'Deni la Nyuma',        value: stats.overdueCount,     icon: AlertCircle,  tone: 'text-rose-400'   },
-          { label: 'Jumla Iliyokusanywa',  value: fmt(stats.collected),   icon: Banknote,     tone: 'text-amber-400'  },
+          { label: 'Wateja Leo',         value: stats.todayTotal,     icon: CalendarDays, tone: 'text-blue-400'    },
+          { label: 'Wamelipa Leo',        value: stats.confirmedToday, icon: CheckCircle2, tone: 'text-emerald-400' },
+          { label: 'Deni la Nyuma',       value: stats.overdueCount,   icon: AlertCircle,  tone: 'text-rose-400'   },
+          { label: 'Jumla Iliyokusanywa', value: fmt(stats.collected), icon: Banknote,     tone: 'text-amber-400'  },
         ].map(({ label, value, icon: Icon, tone }) => (
           <div key={label} className="rounded-2xl border-2 border-neutral-800 bg-[#121614] p-5">
             <div className="flex items-center justify-between">
@@ -160,35 +218,17 @@ export default function RevenuePage() {
           <div>
             <p className="text-sm font-bold text-rose-400">Deni la Nyuma — siku {overdue.length}</p>
             <p className="text-xs text-rose-300 mt-0.5">
-              Wateja {overdue.length} hawakuthibitishwa siku zilizopita. Thibitisha hapa chini.
+              Wateja {overdue.length} hawakuthibitishwa siku zilizopita.
             </p>
           </div>
         </div>
       )}
 
-      {/* Payment method */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-xs text-neutral-500 uppercase tracking-wider">Njia ya malipo:</span>
-        {[
-          { value: 'cash', label: 'Taslimu' },
-          { value: 'mpesa', label: 'M-Pesa' },
-          { value: 'airtel_money', label: 'Airtel' },
-          { value: 'tigo_pesa', label: 'Tigo Pesa' },
-        ].map(({ value, label }) => (
-          <button key={value} onClick={() => setPaymentMethod(value)}
-            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-              paymentMethod === value
-                ? 'border-amber-500/40 bg-amber-500/20 text-amber-400'
-                : 'border-neutral-800 bg-neutral-900 text-neutral-500 hover:text-white'
-            }`}>{label}</button>
-        ))}
-      </div>
-
       {/* View toggle */}
       <div className="flex gap-2">
         {[
           { key: 'pending', label: `Hawajalipa (${pending.length})` },
-          { key: 'all',     label: `Wote (${entries.length})` },
+          { key: 'all',     label: `Wote (${entries.length})`       },
         ].map(({ key, label }) => (
           <button key={key} onClick={() => setView(key)}
             className={`rounded-xl border px-4 py-2 text-xs font-semibold transition-all ${
@@ -199,13 +239,13 @@ export default function RevenuePage() {
         ))}
       </div>
 
-      {/* Entries */}
+      {/* Entries list */}
       {loading ? (
         <div className="py-16 text-center text-sm text-neutral-600">Inapakia...</div>
       ) : displayEntries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-neutral-700 bg-[#121614] p-10 text-center">
           <p className="text-sm text-neutral-500">
-            {view === 'pending' ? '' : 'Hakuna rekodi bado.'}
+            {view === 'pending' ? 'Wateja wote wamelipa leo ✓' : 'Hakuna rekodi bado.'}
           </p>
         </div>
       ) : (
@@ -227,9 +267,8 @@ export default function RevenuePage() {
               const remaining = loan
                 ? Math.max(0, Number(loan.total_repayable) - Number(loan.amount_paid || 0))
                 : 0;
-              const isToday      = entry.revenue_date === today;
-              const isPast       = entry.revenue_date < today;
-              const isConfirming = confirmingId === entry.id;
+              const isToday = entry.revenue_date === today;
+              const isPast  = entry.revenue_date < today;
 
               return (
                 <div key={entry.id}
@@ -241,7 +280,7 @@ export default function RevenuePage() {
                         : 'border-neutral-800 bg-neutral-900/60'
                   }`}
                 >
-                  {/* Client + date */}
+                  {/* Client info */}
                   <div className="flex items-center gap-3">
                     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-neutral-800">
                       {client?.photo_url ? (
@@ -270,10 +309,10 @@ export default function RevenuePage() {
                     </div>
                   </div>
 
-                  {/* Amount + outstanding + action */}
+                  {/* Amounts + action */}
                   <div className="flex items-center gap-4 flex-wrap">
                     <div className="text-right">
-                      <p className="text-xs text-neutral-500">Analipwa</p>
+                      <p className="text-xs text-neutral-500">Kila siku</p>
                       <p className="font-bold text-amber-400">{fmt(entry.expected_amount)}</p>
                     </div>
                     <div className="text-right">
@@ -285,11 +324,14 @@ export default function RevenuePage() {
                       <div className="flex items-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-400">
                         <CheckCircle2 size={13} />
                         Imethibitishwa
+                        {entry.paid_amount !== entry.expected_amount && (
+                          <span className="text-neutral-400 font-normal">· {fmt(entry.paid_amount)}</span>
+                        )}
                       </div>
                     ) : (
-                      <button onClick={() => confirmPayment(entry)} disabled={isConfirming}
-                        className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-400 disabled:opacity-60">
-                        {isConfirming ? 'Inathibitisha...' : 'Thibitisha'}
+                      <button onClick={() => openModal(entry)}
+                        className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-400">
+                        Thibitisha
                       </button>
                     )}
                   </div>
@@ -298,10 +340,120 @@ export default function RevenuePage() {
             })}
           </div>
 
-          {/* Summary */}
+          {/* Daily summary */}
           <div className="mt-5 flex items-center justify-between rounded-xl border border-neutral-800 bg-neutral-900/40 px-5 py-4">
             <span className="text-sm text-neutral-400">Jumla iliyokusanywa leo</span>
             <span className="text-xl font-bold text-emerald-400">{fmt(totalCollected)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* ── CONFIRM MODAL ── */}
+      {modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-neutral-800 bg-[#121614] p-6 shadow-2xl space-y-5">
+
+            {/* Header */}
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-white">Thibitisha Malipo</h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  {modal.office_loans?.office_clients?.full_name}
+                </p>
+              </div>
+              <button onClick={() => setModal(null)} className="text-neutral-500 hover:text-white">
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Client card */}
+            <div className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/60 p-3">
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-neutral-800">
+                {modal.office_loans?.office_clients?.photo_url ? (
+                  <img src={modal.office_loans.office_clients.photo_url}
+                    alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-sm font-bold text-amber-400">
+                    {modal.office_loans?.office_clients?.full_name?.charAt(0) || '?'}
+                  </div>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-neutral-500">Outstanding</p>
+                <p className="font-bold text-rose-400">{fmt(modalRemaining)}</p>
+              </div>
+              <div className="ml-auto text-right">
+                <p className="text-xs text-neutral-500">Kila siku</p>
+                <p className="font-bold text-amber-400">{fmt(modalDaily)}</p>
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>
+            )}
+
+            {/* Days input */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-neutral-300">
+                Idadi ya Siku Analipa
+              </label>
+              <input type="number" min="1" value={days}
+                onChange={(e) => setDays(e.target.value)}
+                className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3 text-sm text-white outline-none focus:border-amber-500" />
+              {Number(days) > 1 && (
+                <p className="mt-1 text-xs text-neutral-500">
+                  Siku {Number(days)} × {fmt(modalDaily)} = <span className="text-amber-400 font-bold">{fmt(modalAmount)}</span>
+                </p>
+              )}
+            </div>
+
+            {/* Payment method */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-neutral-300">
+                Njia ya Malipo
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {METHODS.map(({ value, label }) => (
+                  <button key={value} type="button" onClick={() => setMethod(value)}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all ${
+                      method === value
+                        ? 'border-amber-500/40 bg-amber-500/20 text-amber-400'
+                        : 'border-neutral-800 bg-neutral-900 text-neutral-500 hover:text-white'
+                    }`}>{label}</button>
+                ))}
+              </div>
+            </div>
+
+            {/* SMS / Reference ID */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-neutral-300">
+                SMS / Reference ID <span className="text-neutral-600 font-normal">(si lazima)</span>
+              </label>
+              <div className="relative">
+                <Hash size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
+                <input value={smsRef} onChange={(e) => setSmsRef(e.target.value)}
+                  placeholder="mfano: SI87234567"
+                  className="w-full rounded-xl border border-neutral-800 bg-neutral-900 py-3 pl-9 pr-4 text-sm text-white outline-none focus:border-amber-500" />
+              </div>
+            </div>
+
+            {/* Amount preview */}
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 flex items-center justify-between">
+              <span className="text-xs text-neutral-400">Jumla ya kulipwa</span>
+              <span className="text-lg font-bold text-emerald-400">{fmt(modalAmount)}</span>
+            </div>
+
+            {/* Buttons */}
+            <div className="flex gap-3">
+              <button onClick={() => setModal(null)}
+                className="flex-1 rounded-xl border border-neutral-700 py-3 text-sm font-semibold text-neutral-300 hover:text-white">
+                Ghairi
+              </button>
+              <button onClick={confirmPayment} disabled={saving || !Number(days)}
+                className="flex-1 rounded-xl bg-emerald-500 py-3 text-sm font-bold text-black hover:bg-emerald-400 disabled:opacity-60">
+                {saving ? 'Inahifadhi...' : 'Thibitisha'}
+              </button>
+            </div>
           </div>
         </div>
       )}

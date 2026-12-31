@@ -75,8 +75,8 @@ export default function ClientsPage() {
         full_name: form.fullName.trim(), phone: form.phone.trim(),
         nida_id: form.nidaId.trim(), address: form.address.trim(),
         email: form.email.trim() || null, occupation: form.occupation.trim(),
-        guarantor_name: form.guarantorName.trim() || null,
-        guarantor_phone: form.guarantorPhone.trim() || null,
+        guarantor_name: form.guarantorName.trim(),
+        guarantor_phone: form.guarantorPhone.trim(),
       };
 
       if (editingClientId) {
@@ -123,7 +123,7 @@ export default function ClientsPage() {
     setConfirmed(false); setError('');
   };
 
-  const isFormFilled = form.fullName && form.phone && form.nidaId && form.address && form.occupation;
+  const isFormFilled = !!(form.fullName && form.phone && form.nidaId && form.address && form.occupation && form.email && form.guarantorName && form.guarantorPhone);
   const phoneError   = !!(form.phone  && !validatePhone(form.phone));
   const nidaError    = !!(form.nidaId && !validateNida(form.nidaId));
 
@@ -217,9 +217,9 @@ export default function ClientsPage() {
               {/* Email */}
               <div>
                 <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-neutral-300">
-                  Barua Pepe <span className="text-neutral-600 font-normal">(si lazima)</span>
+                  Barua Pepe
                 </label>
-                <input type="email" value={form.email}
+                <input type="email" required value={form.email}
                   onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
                   className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3.5 text-sm text-white outline-none focus:border-amber-500" />
               </div>
@@ -268,7 +268,7 @@ export default function ClientsPage() {
                 <div key={name}>
                   <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-neutral-300">{label}</label>
                   <input
-                    type={type} value={form[name]}
+                    type={type} required value={form[name]}
                     onChange={(e) => setForm((p) => ({ ...p, [name]: e.target.value }))}
                     className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-4 py-3.5 text-sm text-white outline-none focus:border-amber-500"
                   />
