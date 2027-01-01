@@ -65,7 +65,7 @@ export default function HelpPage() {
             ))}
           </div>
 
-          {/* WhatsApp button — big blinking */}
+          {/* WhatsApp button */}
           <a
             href={WHATSAPP_URL}
             target="_blank"
@@ -74,7 +74,6 @@ export default function HelpPage() {
           >
             <FaWhatsapp
               size={28}
-              className="animate-pulse"
             />
             Chat on WhatsApp
           </a>

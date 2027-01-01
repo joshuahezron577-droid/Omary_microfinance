@@ -1,7 +1,8 @@
 'use client';
+'use client';
 
 import { useEffect, useState } from 'react';
-import { WalletCards, Search, RefreshCw, Trash2, CalendarClock, ChevronDown, ChevronUp, CheckCircle2, Clock3, AlertCircle } from 'lucide-react';
+import { WalletCards, Search, RefreshCw, Trash2, CalendarClock, ChevronDown, ChevronUp, CheckCircle2, Clock3, AlertCircle, X } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
 const fmt = (v) =>
@@ -20,7 +21,8 @@ export default function LoanControlPage() {
   const [expanded, setExpanded]   = useState(null);
   const [extending, setExtending] = useState(null);
   const [newDueDate, setNewDueDate] = useState('');
-  const [deleting, setDeleting]   = useState(null);
+  const [deleting, setDeleting]     = useState(null);
+  const [confirmLoan, setConfirmLoan] = useState(null); // loan to delete
   const [error, setError]         = useState('');
   const [success, setSuccess]     = useState('');
 
@@ -32,7 +34,8 @@ export default function LoanControlPage() {
       .select(`
         *,
         office_clients(full_name, phone, nida_id),
-        repayments(id, amount, payment_method, paid_at)
+        repayments(id, amount, payment_method, paid_at),
+        daily_revenue(id, revenue_date, is_confirmed, is_missed, paid_amount, expected_amount, missed_reason)
       `)
       .order('created_at', { ascending: false });
     setLoans(data || []);
@@ -56,17 +59,17 @@ export default function LoanControlPage() {
     setTimeout(() => setSuccess(''), 3000);
   };
 
-  const deleteLoan = async (loanId) => {
-    if (!confirm('Una uhakika unataka kufuta mkopo huu? Hatua hii haiwezi kurudishwa.')) return;
+  const deleteLoan = async () => {
+    if (!confirmLoan) return;
     setError(''); setSuccess('');
     const supabase = createSupabaseBrowserClient();
-    // delete repayments first
-    await supabase.from('repayments').delete().eq('loan_id', loanId);
-    await supabase.from('daily_revenue').delete().eq('loan_id', loanId);
-    const { error: err } = await supabase.from('office_loans').delete().eq('id', loanId);
-    if (err) { setError(err.message); return; }
+    await supabase.from('repayments').delete().eq('loan_id', confirmLoan.id);
+    await supabase.from('daily_revenue').delete().eq('loan_id', confirmLoan.id);
+    const { error: err } = await supabase.from('office_loans').delete().eq('id', confirmLoan.id);
+    if (err) { setError(err.message); setConfirmLoan(null); return; }
     setSuccess('Mkopo umefutwa.');
-    setDeleting(null);
+    setConfirmLoan(null);
+    setExpanded(null);
     await loadLoans();
     setTimeout(() => setSuccess(''), 3000);
   };
@@ -201,6 +204,28 @@ export default function LoanControlPage() {
                     </div>
                   )}
 
+                  {/* Missed payments */}
+                  {loan.daily_revenue?.filter((d) => d.is_missed).length > 0 && (
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-rose-400 mb-2">
+                        Siku Hakulipa ({loan.daily_revenue.filter((d) => d.is_missed).length})
+                      </p>
+                      <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                        {[...loan.daily_revenue.filter((d) => d.is_missed)]
+                          .sort((a, b) => new Date(b.revenue_date) - new Date(a.revenue_date))
+                          .map((d) => (
+                            <div key={d.id} className="flex items-center justify-between rounded-xl border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-xs">
+                              <span className="text-rose-300 font-semibold">{d.revenue_date}</span>
+                              {d.missed_reason && (
+                                <span className="text-neutral-500 truncate max-w-[120px]">{d.missed_reason}</span>
+                              )}
+                              <span className="font-bold text-rose-400">- {fmt(d.expected_amount)}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Actions */}
                   <div className="flex flex-wrap gap-3 pt-2 border-t border-neutral-800">
 
@@ -232,7 +257,7 @@ export default function LoanControlPage() {
                     )}
 
                     {/* Delete */}
-                    <button onClick={() => deleteLoan(loan.id)}
+                    <button onClick={() => setConfirmLoan(loan)}
                       className="flex items-center gap-2 rounded-xl border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-400 hover:bg-rose-500/20">
                       <Trash2 size={13} /> Futa Mkopo
                     </button>
@@ -247,6 +272,52 @@ export default function LoanControlPage() {
           <p className="py-10 text-center text-sm text-neutral-600">Hakuna mikopo iliyopatikana.</p>
         )}
       </div>
+
+      {/* Delete confirmation modal */}
+      {confirmLoan && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-neutral-800 bg-[#121614] p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-2 text-rose-400">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-white">Futa Mkopo</h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">Hatua hii haiwezi kurudishwa</p>
+                </div>
+              </div>
+              <button onClick={() => setConfirmLoan(null)} className="text-neutral-500 hover:text-white">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-4 space-y-1 text-sm">
+              <p className="font-semibold text-white">{confirmLoan.office_clients?.full_name}</p>
+              <p className="text-xs text-neutral-500">{confirmLoan.office_clients?.phone}</p>
+              <p className="text-xs text-neutral-500 mt-1">
+                Mkopo: <span className="text-white font-semibold">{fmt(confirmLoan.amount)}</span>
+                {' · '}Status: <span className={STATUS_MAP[confirmLoan.status]?.color}>{STATUS_MAP[confirmLoan.status]?.label}</span>
+              </p>
+            </div>
+
+            <p className="text-xs text-neutral-400">
+              Utafuta mkopo huu pamoja na malipo yake yote na rekodi za mapato. Je, una uhakika?
+            </p>
+
+            <div className="flex gap-3">
+              <button onClick={() => setConfirmLoan(null)}
+                className="flex-1 rounded-xl border border-neutral-700 py-3 text-sm font-semibold text-neutral-300 hover:text-white transition-all">
+                Hapana, Rudi
+              </button>
+              <button onClick={deleteLoan}
+                className="flex-1 rounded-xl bg-rose-500 py-3 text-sm font-bold text-white hover:bg-rose-400 transition-all">
+                Ndiyo, Futa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

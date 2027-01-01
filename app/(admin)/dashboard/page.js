@@ -15,9 +15,6 @@ const fmtK = (v) => {
 };
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const W=600, H=160, pL=48, pR=20, pT=16, pB=28;
-const iW = W - pL - pR;
-const iH = H - pT - pB;
 
 export default function DashboardPage() {
   const [clients, setClients]       = useState([]);
@@ -62,31 +59,17 @@ export default function DashboardPage() {
   const monthlyDisb = useMemo(() => {
     const year = new Date().getFullYear();
     const data = Array(12).fill(0);
-    loans.forEach((l) => {
-      const d = new Date(l.created_at);
-      if (d.getFullYear() === year) data[d.getMonth()] += Number(l.amount || 0);
+    repayments.forEach((r) => {
+      const d = new Date(r.paid_at);
+      if (d.getFullYear() === year) data[d.getMonth()] += Number(r.amount || 0);
     });
     return data;
-  }, [loans]);
+  }, [repayments]);
 
   const currentMonth = new Date().getMonth();
   const visibleMonths = monthlyDisb
-    .slice(0, currentMonth + 1)
     .map((val, i) => ({ val, month: MONTHS[i], i }));
   const maxDisb = Math.max(...visibleMonths.map((m) => m.val), 1);
-
-  const pts = visibleMonths.map((m, idx) => {
-    const x = pL + (visibleMonths.length < 2 ? iW / 2 : (idx / (visibleMonths.length - 1)) * iW);
-    const y = pT + iH - (m.val / maxDisb) * iH;
-    return { x, y, ...m };
-  });
-  const polyline = pts.map((p) => `${p.x},${p.y}`).join(' ');
-  const areaPath =
-    pts.length > 0
-      ? `M ${pts[0].x},${pT + iH} ` +
-        pts.map((p) => `L ${p.x},${p.y}`).join(' ') +
-        ` L ${pts[pts.length - 1].x},${pT + iH} Z`
-      : '';
 
   const totalLoans = loans.length;
   const cPct = totalLoans ? (metrics.completed.length / totalLoans) * 100 : 0;
@@ -116,12 +99,13 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* HEADER */}
-      <div className="space-y-1 py-2 text-center -mt-2">
-        <h1 className="text-3xl font-black uppercase tracking-tight text-white leading-none">
-          Integrated Microfinance <span className="text-amber-400">Management System</span>
+      <div className="relative -mt-2 overflow-hidden rounded-2xl bg-gradient-to-r from-[#24251f] via-[#1a1d1b] to-[#24251f] px-4 py-6 text-center sm:px-8 sm:py-7">
+        <h1 className="mx-auto max-w-5xl bg-gradient-to-r from-white via-amber-200 to-amber-500 bg-clip-text text-2xl font-black leading-tight tracking-tight text-transparent sm:text-3xl lg:text-4xl">
+          Integrated Microfinance Management System
         </h1>
-        <h2 className="text-base font-semibold tracking-[0.2em] uppercase text-neutral-500">
-          Omar Microfinance &nbsp;·&nbsp; Internal Office Portal
+        <div className="mx-auto mt-3 h-[2px] w-16 rounded-full bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
+        <h2 className="mt-3 bg-gradient-to-r from-neutral-300 via-amber-300 to-neutral-300 bg-clip-text text-xs font-bold uppercase tracking-[0.16em] text-transparent sm:text-base sm:tracking-[0.22em]">
+          Omar Microfinance <span className="px-1 text-amber-500/70">·</span> Internal Office Portal
         </h2>
       </div>
 
@@ -184,9 +168,9 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-neutral-800 bg-[#121614] p-6">
           <div className="mb-5 flex items-center justify-between">
             <div>
-              <h2 className="font-semibold text-white">Disbursement Trend</h2>
+              <h2 className="font-semibold text-white">Monthly Collections</h2>
               <p className="mt-0.5 text-xs text-neutral-500">
-                Cumulative loan disbursements — {new Date().getFullYear()}
+                Jumla ya malipo yaliyokusanywa kwa kila mwezi — {new Date().getFullYear()}
               </p>
             </div>
             <span className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-400">
@@ -194,58 +178,53 @@ export default function DashboardPage() {
             </span>
           </div>
 
-          {metrics.disbursed === 0 ? (
+          {metrics.collected === 0 ? (
             <div className="flex h-40 items-center justify-center text-sm text-neutral-600">
-              Hakuna mikopo bado mwaka huu.
+              Hakuna malipo yaliyokusanywa mwaka huu bado.
             </div>
           ) : (
-            <svg
-              viewBox={`0 0 ${W} ${H}`}
-              className="w-full"
-              style={{ height: '160px' }}
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
-                </linearGradient>
-              </defs>
+            <div className="flex items-end gap-1 h-44 pt-2">
+              {visibleMonths.map(({ val, month, i }) => {
+                const heightPct = maxDisb > 0 ? (val / maxDisb) * 100 : 0;
+                const isBest    = val > 0 && val === Math.max(...visibleMonths.map((m) => m.val));
+                const isCurrent = i === new Date().getMonth();
 
-              {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                const y = pT + iH * (1 - t);
                 return (
-                  <g key={t}>
-                    <line x1={pL} y1={y} x2={W - pR} y2={y} stroke="#262626" strokeWidth="1" strokeDasharray="4,4" />
-                    <text x={pL - 6} y={y + 4} textAnchor="end" fontSize="10" fill="#525252">
-                      {fmtK(maxDisb * t)}
-                    </text>
-                  </g>
+                  <div key={i} className="group relative flex flex-1 flex-col items-center">
+                    {/* Tooltip */}
+                    <div className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-[11px] font-semibold text-white opacity-0 shadow-xl transition-opacity duration-150 group-hover:opacity-100 z-10">
+                      {fmt(val)}
+                      <div className="absolute left-1/2 -bottom-1 -translate-x-1/2 w-2 h-2 bg-neutral-900 border-r border-b border-neutral-700 rotate-45" />
+                    </div>
+
+                    {/* Bar container */}
+                    <div className="relative w-full flex flex-col justify-end" style={{ height: '130px' }}>
+                      <div
+                        className={`w-full rounded-t-lg transition-all duration-500 ${
+                          isBest
+                            ? 'bg-amber-500 shadow-lg shadow-amber-500/30'
+                            : isCurrent
+                              ? 'bg-amber-500/60'
+                              : val > 0
+                                ? 'bg-neutral-600 group-hover:bg-neutral-500'
+                                : 'bg-neutral-800/50'
+                        }`}
+                        style={{ height: val > 0 ? `${Math.max(heightPct, 3)}%` : '2px' }}
+                      />
+                    </div>
+
+                    {/* Month label */}
+                    <span className={`mt-2 text-[10px] uppercase tracking-wide ${
+                      isBest    ? 'font-bold text-amber-400' :
+                      isCurrent ? 'text-amber-400/60' :
+                                  'text-neutral-600'
+                    }`}>
+                      {month}
+                    </span>
+                  </div>
                 );
               })}
-
-              {areaPath && <path d={areaPath} fill="url(#areaGrad)" />}
-
-              {pts.length > 1 && (
-                <polyline
-                  points={polyline}
-                  fill="none"
-                  stroke="#f59e0b"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              )}
-
-              {pts.map((p) => (
-                <g key={p.i}>
-                  <circle cx={p.x} cy={p.y} r="4" fill="#f59e0b" stroke="#121614" strokeWidth="2" />
-                  <text x={p.x} y={H - 4} textAnchor="middle" fontSize="10" fill="#737373">
-                    {p.month}
-                  </text>
-                </g>
-              ))}
-            </svg>
+            </div>
           )}
         </div>
       </div>

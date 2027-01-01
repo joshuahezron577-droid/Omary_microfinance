@@ -10,7 +10,7 @@ import {
   Banknote,
   History,
   TrendingUp,
-  HelpCircle,
+  LifeBuoy,
   LogOut,
   ChevronDown,
   DollarSign,
@@ -180,7 +180,10 @@ export default function Sidebar() {
               : 'bg-neutral-900/50 text-neutral-400 border-neutral-800 hover:text-white hover:bg-neutral-800/60'
           }`}
         >
-          <HelpCircle size={16} /> Need Help?
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
+            <LifeBuoy size={15} />
+          </span>
+          Need Help?
         </Link>
         <button
           onClick={handleLogout}
